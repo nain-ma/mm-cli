@@ -79,6 +79,7 @@ echo "===DIRS==="
 for base in "$HOME/Projects" "$HOME/projects" "$HOME/repos" "$HOME/code" "$HOME/work" "$HOME/workspace"; do
   if [ -d "$base" ]; then
     echo "$base"
+    find "$base" -maxdepth 4 -name ".git" -type d 2>/dev/null | sed "s|/\\.git\$||" | sort | head -n 60
     find "$base" -mindepth 1 -maxdepth 1 -type d -not -name ".*" 2>/dev/null | sort | head -n 40
   fi
 done
@@ -140,20 +141,35 @@ done
 }
 
 /**
+ * Build the remote `zsh -lc ...` command string for attaching or creating a tmux session.
+ */
+export function buildAttachCommand({ session, dir, toolCmd }) {
+  const s = shQuote(session);
+  const startDir =
+    !dir || dir === "~"
+      ? '"$HOME"'
+      : dir.startsWith("~/")
+        ? `"$HOME/"${shQuote(dir.slice(2))}`
+        : shQuote(dir);
+
+  const cmdArg = toolCmd
+    ? ` ${shQuote(`zsh -lc ${shQuote(`${toolCmd}; exec zsh -l`)}`)}`
+    : "";
+
+  const outerScript = [
+    `tmux has-session -t ${s} 2>/dev/null || tmux new-session -d -s ${s} -c ${startDir}${cmdArg}`,
+    `exec tmux attach -t ${s}`
+  ].join("; ");
+
+  return `zsh -lc ${shQuote(outerScript)}`;
+}
+
+/**
  * Attach to an existing tmux session or create a new one running `toolCmd` in `dir`.
  * Returns a Promise that resolves with the SSH exit code.
  */
 export function attachSession({ host, session, dir, toolCmd, sshCfg = {} }) {
-  const s = shQuote(session);
-  let innerCmd;
-  if (toolCmd) {
-    const launch = `${remoteCdExpr(dir)}; ${toolCmd}; exec zsh -l`;
-    innerCmd = `zsh -lc 'tmux has-session -t ${s} 2>/dev/null || tmux new-session -d -s ${s} ${shQuote(`zsh -lc ${shQuote(launch)}`)}; exec tmux attach -t ${s}'`;
-  } else {
-    const launch = `${remoteCdExpr(dir)}; exec zsh -l`;
-    innerCmd = `zsh -lc 'tmux has-session -t ${s} 2>/dev/null || tmux new-session -d -s ${s} ${shQuote(`zsh -lc ${shQuote(launch)}`)}; exec tmux attach -t ${s}'`;
-  }
-
+  const innerCmd = buildAttachCommand({ session, dir, toolCmd });
   const args = [...baseSshArgs(host, sshCfg), "-t", host, innerCmd];
   return new Promise((resolve, reject) => {
     const child = spawn("ssh", args, { stdio: "inherit" });
