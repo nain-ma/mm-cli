@@ -1,0 +1,32 @@
+{
+  "name": "mm-cli",
+  "version": "1.0.0",
+  "description": "Low-bandwidth interactive SSH + tmux launcher for remote AI coding agents (agy, omp, codex, claude) with live macOS clipboard image sync.",
+  "type": "module",
+  "bin": {
+    "mm": "./bin/mm.js"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "keywords": [
+    "ssh",
+    "tmux",
+    "cli",
+    "ai-agent",
+    "antigravity",
+    "codex",
+    "claude-code",
+    "clipboard-sync",
+    "remote-dev"
+  ],
+  "author": "nain-ma",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nain-ma/mm-cli.git"
+  }
+}
