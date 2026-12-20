@@ -1,30 +1,35 @@
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { formatBytes, shQuote } from "./format.js";
 import { baseSshArgs } from "./ssh.js";
 
+const execFileAsync = promisify(execFile);
+
 /**
- * Read current macOS NSPasteboard changeCount via JXA (fast, zero-dep).
+ * Read current macOS NSPasteboard changeCount asynchronously via JXA (non-blocking).
  */
-function getMacClipboardChangeCount() {
-  const res = spawnSync(
-    "osascript",
-    ["-l", "JavaScript", "-e", 'ObjC.import("AppKit"); $.NSPasteboard.generalPasteboard.changeCount;'],
-    { encoding: "utf8", timeout: 2500 }
-  );
-  if (res.status !== 0) return null;
-  const n = Number((res.stdout || "").trim());
-  return Number.isFinite(n) ? n : null;
+async function getMacClipboardChangeCountAsync() {
+  try {
+    const { stdout } = await execFileAsync(
+      "osascript",
+      ["-l", "JavaScript", "-e", 'ObjC.import("AppKit"); $.NSPasteboard.generalPasteboard.changeCount;'],
+      { encoding: "utf8", timeout: 2500 }
+    );
+    const n = Number((stdout || "").trim());
+    return Number.isFinite(n) ? n : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
- * If macOS clipboard currently holds an image (PNG or TIFF), write it as PNG to `outPath`.
- * Returns true if an image was exported, false otherwise.
+ * Export macOS clipboard image asynchronously (PNG or TIFF -> PNG) to `outPath`.
  */
-export function exportMacClipboardImage(outPath) {
+async function exportMacClipboardImageAsync(outPath) {
   const jxa = `
 ObjC.import("AppKit");
 const pb = $.NSPasteboard.generalPasteboard;
@@ -45,32 +50,40 @@ if (!data || data.isNil()) {
   "OK";
 }
 `;
-  const res = spawnSync("osascript", ["-l", "JavaScript", "-e", jxa], {
-    encoding: "utf8",
-    timeout: 4000
-  });
-  return res.status === 0 && (res.stdout || "").trim() === "OK" && fs.existsSync(outPath);
-}
-
-/**
- * Downscale oversized Retina screenshots in-place using macOS built-in `sips`
- * to save mobile hotspot bandwidth.
- */
-function compressIfNeeded(pngPath, maxWidth) {
-  if (!maxWidth || maxWidth <= 0) return;
-  const info = spawnSync("sips", ["-g", "pixelWidth", pngPath], { encoding: "utf8", timeout: 3000 });
-  if (info.status !== 0) return;
-  const m = (info.stdout || "").match(/pixelWidth:\s*(\d+)/);
-  const width = m ? Number(m[1]) : 0;
-  if (width > maxWidth) {
-    spawnSync("sips", ["-Z", String(maxWidth), pngPath], { stdio: "ignore", timeout: 5000 });
+  try {
+    const { stdout } = await execFileAsync("osascript", ["-l", "JavaScript", "-e", jxa], {
+      encoding: "utf8",
+      timeout: 4000
+    });
+    return (stdout || "").trim() === "OK" && fs.existsSync(outPath);
+  } catch {
+    return false;
   }
 }
 
 /**
- * Push a local PNG file to remote host over the multiplexed SSH ControlMaster,
- * set the remote OS clipboard (macOS osascript / Linux wl-copy or xclip),
- * and optionally flash a non-intrusive toast in the active tmux session.
+ * Downscale oversized Retina screenshots asynchronously using macOS built-in `sips`.
+ */
+async function compressIfNeededAsync(pngPath, maxWidth) {
+  if (!maxWidth || maxWidth <= 0) return;
+  try {
+    const { stdout } = await execFileAsync("sips", ["-g", "pixelWidth", pngPath], {
+      encoding: "utf8",
+      timeout: 3000
+    });
+    const m = (stdout || "").match(/pixelWidth:\s*(\d+)/);
+    const width = m ? Number(m[1]) : 0;
+    if (width > maxWidth) {
+      await execFileAsync("sips", ["-Z", String(maxWidth), pngPath], { timeout: 5000 });
+    }
+  } catch {
+    // Non-fatal; upload original PNG.
+  }
+}
+
+/**
+ * Push a local PNG file to remote host over a dedicated SSH connection
+ * (so image upload never head-of-line blocks interactive TUI keystrokes).
  */
 export function pushImageToRemote({ host, localPngPath, remoteDir = "/tmp/mm-clip", session = "", remoteOs = "Darwin", sshCfg = {} }) {
   const buf = fs.readFileSync(localPngPath);
@@ -91,7 +104,7 @@ export function pushImageToRemote({ host, localPngPath, remoteDir = "/tmp/mm-cli
   const remoteCmd = `mkdir -p ${shQuote(remoteDir)} && cat > ${shQuote(remoteFile)} && ln -sf ${shQuote(remoteFile)} ${shQuote(remoteLatest)} && ${setClipCmd}; ${toastCmd}`;
 
   return new Promise((resolve, reject) => {
-    const args = [...baseSshArgs(host, sshCfg), "-o", "BatchMode=yes", host, remoteCmd];
+    const args = [...baseSshArgs(host, sshCfg, { dedicated: true }), "-o", "BatchMode=yes", host, remoteCmd];
     const child = spawn("ssh", args, { stdio: ["pipe", "ignore", "pipe"] });
     let stderr = "";
     child.stderr.on("data", (chunk) => {
@@ -118,11 +131,11 @@ export async function syncClipboardOnce({ host, clipCfg = {}, remoteOs = "Darwin
   }
   const tmpFile = path.join(os.tmpdir(), `mm-clip-once-${process.pid}.png`);
   try {
-    const ok = exportMacClipboardImage(tmpFile);
+    const ok = await exportMacClipboardImageAsync(tmpFile);
     if (!ok) {
       return null;
     }
-    compressIfNeeded(tmpFile, clipCfg.maxWidth ?? 1920);
+    await compressIfNeededAsync(tmpFile, clipCfg.maxWidth ?? 1920);
     return await pushImageToRemote({
       host,
       localPngPath: tmpFile,
@@ -139,7 +152,7 @@ export async function syncClipboardOnce({ host, clipCfg = {}, remoteOs = "Darwin
 }
 
 /**
- * Start a lightweight background clipboard image watcher while attached to SSH.
+ * Start a lightweight, fully async background clipboard image watcher while attached to SSH.
  * Returns a stop() function that cleanly cancels polling and removes temp files.
  */
 export function startClipboardWatcher({ host, session, remoteOs = "Darwin", clipCfg = {}, sshCfg = {} }) {
@@ -149,23 +162,31 @@ export function startClipboardWatcher({ host, session, remoteOs = "Darwin", clip
 
   let stopped = false;
   let busy = false;
-  let lastChangeCount = getMacClipboardChangeCount();
+  let lastChangeCount = null;
   let lastHash = "";
   const tmpFile = path.join(os.tmpdir(), `mm-clip-watch-${process.pid}.png`);
-  const pollMs = Math.max(400, Number(clipCfg.pollMs) || 800);
+  const pollMs = Math.max(800, Number(clipCfg.pollMs) || 1500);
+
+  // Capture initial changeCount asynchronously so we don't upload stale clipboard images on attach.
+  getMacClipboardChangeCountAsync().then((c) => {
+    lastChangeCount = c;
+  });
 
   const timer = setInterval(async () => {
     if (stopped || busy) return;
-    const count = getMacClipboardChangeCount();
-    if (count === null || count === lastChangeCount) return;
-    lastChangeCount = count;
-
     busy = true;
     try {
-      const hasImg = exportMacClipboardImage(tmpFile);
+      const count = await getMacClipboardChangeCountAsync();
+      if (count === null || lastChangeCount === null || count === lastChangeCount) {
+        if (lastChangeCount === null && count !== null) lastChangeCount = count;
+        return;
+      }
+      lastChangeCount = count;
+
+      const hasImg = await exportMacClipboardImageAsync(tmpFile);
       if (!hasImg) return;
 
-      compressIfNeeded(tmpFile, clipCfg.maxWidth ?? 1920);
+      await compressIfNeededAsync(tmpFile, clipCfg.maxWidth ?? 1920);
       const hash = crypto.createHash("sha256").update(fs.readFileSync(tmpFile)).digest("hex").slice(0, 12);
       if (hash === lastHash) return;
       lastHash = hash;

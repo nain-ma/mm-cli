@@ -13,16 +13,23 @@ export function controlPathFor(host) {
   return path.join(SOCKET_DIR, `ctrl-${hash}`);
 }
 
-export function baseSshArgs(host, sshCfg = {}) {
+export function baseSshArgs(host, sshCfg = {}, { dedicated = false } = {}) {
   const args = [
+    "-o", "IPQoS=none",
     "-o", `ServerAliveInterval=${sshCfg.serverAliveInterval ?? 15}`,
     "-o", `ServerAliveCountMax=${sshCfg.serverAliveCountMax ?? 3}`,
-    "-o", "ConnectTimeout=10",
-    "-o", "ControlMaster=auto",
-    "-o", `ControlPath=${controlPathFor(host)}`,
-    "-o", "ControlPersist=10m"
+    "-o", "ConnectTimeout=10"
   ];
-  if (sshCfg.compress !== false) {
+  if (dedicated) {
+    args.push("-o", "ControlMaster=no", "-o", "ControlPath=none");
+  } else {
+    args.push(
+      "-o", "ControlMaster=auto",
+      "-o", `ControlPath=${controlPathFor(host)}`,
+      "-o", "ControlPersist=10m"
+    );
+  }
+  if (sshCfg.compress === true) {
     args.unshift("-C");
   }
   return args;

@@ -19,12 +19,12 @@ export const DEFAULT_CONFIG = {
   tools: DEFAULT_TOOLS,
   clipboard: {
     enabled: true,
-    pollMs: 800,
+    pollMs: 1500,
     maxWidth: 1920,
     remoteDir: "/tmp/mm-clip"
   },
   ssh: {
-    compress: true,
+    compress: false,
     serverAliveInterval: 15,
     serverAliveCountMax: 3
   }
