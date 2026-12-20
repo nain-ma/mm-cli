@@ -149,7 +149,7 @@ async function chooseDirectory(config, host, remoteDirs) {
 }
 
 async function runWithClipboard({ host, session, dir, toolCmd, remoteOs, config, noClip }) {
-  const clipEnabled = !noClip && config.clipboard.enabled !== false && process.platform === "darwin";
+  const clipEnabled = !noClip && config.clipboard.enabled === true && process.platform === "darwin";
   const stopWatcher = clipEnabled
     ? startClipboardWatcher({
         host,
@@ -160,12 +160,7 @@ async function runWithClipboard({ host, session, dir, toolCmd, remoteOs, config,
       })
     : () => {};
 
-  const clipNote = clipEnabled
-    ? `${c.green}clipboard image sync ON${c.reset} ${c.dim}(copy image locally → auto push to remote clipboard & ${config.clipboard.remoteDir}/latest.png)${c.reset}`
-    : `${c.dim}clipboard sync OFF${c.reset}`;
-
   console.log(`${c.dim}→ Connecting to${c.reset} ${c.cyan}${host}${c.reset} ${c.dim}session${c.reset} ${c.bold}${session}${c.reset} ${c.dim}(${dir || "~"})${c.reset}`);
-  console.log(`${c.dim}→${c.reset} ${clipNote}`);
   console.log(`${c.dim}→ Detach anytime with Ctrl+B then D (task keeps running on ${host})${c.reset}\n`);
 
   try {

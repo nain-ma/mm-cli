@@ -18,7 +18,7 @@ export const DEFAULT_CONFIG = {
   recentDirs: {},
   tools: DEFAULT_TOOLS,
   clipboard: {
-    enabled: true,
+    enabled: false,
     pollMs: 1500,
     maxWidth: 1920,
     remoteDir: "/tmp/mm-clip"
